@@ -1,0 +1,64 @@
+# Web framework
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+python-multipart==0.0.20
+sse-starlette==2.2.1
+
+# Config & validation
+pydantic==2.10.4
+pydantic-settings==2.7.0
+python-dotenv==1.0.1
+
+# Database
+sqlalchemy==2.0.36
+alembic==1.14.0
+asyncpg==0.30.0
+psycopg2-binary==2.9.10
+
+# Cache
+redis==5.2.1
+
+# AI / LLM
+anthropic>=0.40.0
+langchain==0.3.14
+langchain-community==0.3.14
+langchain-anthropic==0.3.4
+
+# Embeddings (local, free)
+sentence-transformers==3.3.1
+torch==2.5.1
+
+# Vector DB
+chromadb==0.6.3
+
+# PDF parsing
+pymupdf==1.25.1
+pdfplumber==0.11.4
+camelot-py[cv]==0.11.0
+Pillow==11.1.0
+
+# Document formats
+python-docx==1.1.2
+
+# Retrieval
+rank-bm25==0.2.2
+
+# Reranking
+# cross-encoder uses sentence-transformers, already included
+
+# Evaluation
+ragas==0.2.10
+datasets==3.2.0
+
+# Experiment tracking
+mlflow==2.19.0
+
+# Observability
+langfuse==2.59.3
+prometheus-client==0.21.1
+
+# Utilities
+numpy==2.2.1
+pandas==2.2.3
+httpx==0.28.1
+tenacity==9.0.0
