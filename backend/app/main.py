@@ -328,17 +328,34 @@ async def chat_stream(req: ChatRequest, request: Request):
                 yield f"data: {json.dumps({'type': 'done', 'data': cached})}\n\n"
                 return
 
-        loop = asyncio.get_event_loop()
+        import queue as queue_mod
+        import threading
+
+        q: queue_mod.Queue = queue_mod.Queue()
 
         def run_sync():
-            return list(stream_agent(req.query, req.conversation, req.doc_id))
+            try:
+                for event in stream_agent(req.query, req.conversation, req.doc_id):
+                    q.put(event)
+            finally:
+                q.put(None)  # sentinel
 
-        events = await loop.run_in_executor(None, run_sync)
+        thread = threading.Thread(target=run_sync, daemon=True)
+        thread.start()
+
         answer_parts = []
         final_data = {}
 
-        for event in events:
+        while True:
             if await request.is_disconnected():
+                break
+            try:
+                event = q.get(timeout=0.05)
+            except queue_mod.Empty:
+                # Send SSE comment as heartbeat so Railway doesn't drop the connection
+                yield ": heartbeat\n\n"
+                continue
+            if event is None:
                 break
             yield f"data: {json.dumps(event)}\n\n"
             if event["type"] == "token":
