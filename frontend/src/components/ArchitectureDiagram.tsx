@@ -3,7 +3,6 @@ import {
   ReactFlow, Background, MiniMap,
   Node, Edge, NodeTypes,
   MarkerType, BackgroundVariant, Handle, Position,
-  ReactFlowInstance,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 
@@ -194,7 +193,7 @@ export default function ArchitectureDiagram({ activeSystems = [] }: Props) {
           fitView
           fitViewOptions={{ padding: 0.15 }}
           proOptions={{ hideAttribution: true }}
-          onInit={(instance: ReactFlowInstance) => {
+          onInit={(instance) => {
             setTimeout(() => instance.fitView({ padding: 0.15 }), 100)
           }}
         >

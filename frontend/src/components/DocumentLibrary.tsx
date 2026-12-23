@@ -13,7 +13,7 @@ export default function DocumentLibrary({ onDocumentSelect, selectedDocId, onUpl
   const [jobs, setJobs]           = useState<IngestionStatus[]>([])
   const [dragging, setDragging]   = useState(false)
   const fileRef                   = useRef<HTMLInputElement>(null)
-  const pollRef                   = useRef<NodeJS.Timeout | null>(null)
+  const pollRef                   = useRef<ReturnType<typeof setTimeout> | null>(null)
   // Always keep a fresh ref so polling closures never use stale callbacks
   const progressRef               = useRef(onUploadProgress)
   progressRef.current             = onUploadProgress
