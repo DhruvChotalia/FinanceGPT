@@ -19,10 +19,11 @@ from app.agent.tools.search import document_search
 from app.agent.tools.calculator import calculate_financial_metrics
 from app.agent.tools.compare import compare_across_documents
 from app.agent.tools.risk import detect_risk_signals
+from app.agent.tools.trend import extract_trend
 
 logger = logging.getLogger(__name__)
 
-MAX_STEPS = 8  # prevent infinite loops
+MAX_STEPS = 12  # prevent infinite loops
 
 
 @dataclass
@@ -108,20 +109,38 @@ TOOL_DEFINITIONS = [
             "required": ["context"],
         },
     },
+    {
+        "name": "extract_trend",
+        "description": (
+            "Extract time-series data points for a financial metric and identify growth/decline trends. "
+            "Use when asked about historical performance, year-over-year changes, or trends."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "context": {"type": "string", "description": "Financial text containing time-series data"},
+                "metric":  {"type": "string", "description": "Metric to track (e.g. 'revenue', 'net income', 'EPS')"},
+            },
+            "required": ["context", "metric"],
+        },
+    },
 ]
 
-SYSTEM_PROMPT = """You are FinanceGPT, an expert financial analyst with access to a database
-of financial reports. You answer questions by reasoning step-by-step and using the provided tools.
+SYSTEM_PROMPT = """You are FinanceGPT, an expert financial analyst with access to a database of financial reports.
 
-RULES:
-1. Always search the documents before answering — never rely on training knowledge for numbers
-2. Cite specific page numbers and sections when referencing facts
-3. If you cannot find information in the documents, say so clearly
-4. For calculations, always show your work
-5. Keep answers professional and concise
-6. If multiple retrieval steps are needed, do them — don't guess
+STRICT GROUNDING RULES — follow these without exception:
+1. NEVER use a number, figure, or statistic that does not appear verbatim in the retrieved context.
+2. If a number is not in the retrieved context, say exactly: "I couldn't find this figure in the document."
+3. Do NOT estimate, approximate, or recall figures from training data — only use what is retrieved.
+4. Always call document_search before answering any factual question. Never answer from memory.
+5. If the first search misses a table or figure, try ONE more search with a different query. After 2 searches on the same topic, answer with what you have — do not keep searching.
+6. Cite the section name for every figure you use.
+7. For comparisons across years, verify BOTH years' figures are in the retrieved context before stating them.
+8. For calculations, write out the source numbers and the formula before giving the result.
+9. After at most 3 tool calls total, synthesize your answer from what you have retrieved. Do not loop indefinitely.
+10. Keep answers structured, professional, and concise.
 
-You have access to: document_search, calculate_financial_metrics, compare_across_documents, detect_risk_signals"""
+You have access to: document_search, calculate_financial_metrics, compare_across_documents, detect_risk_signals, extract_trend"""
 
 
 def _dispatch_tool(tool_name: str, tool_input: dict) -> str:
@@ -141,6 +160,10 @@ def _dispatch_tool(tool_name: str, tool_input: dict) -> str:
 
         elif tool_name == "detect_risk_signals":
             result = detect_risk_signals(**tool_input)
+            return json.dumps(result, indent=2)
+
+        elif tool_name == "extract_trend":
+            result = extract_trend(**tool_input)
             return json.dumps(result, indent=2)
 
         else:
@@ -165,6 +188,15 @@ def run_agent(
     messages = list(conversation_history or [])
     messages.append({"role": "user", "content": query})
 
+    # Build dynamic system prompt — if a doc is pre-selected, tell the agent immediately
+    system = SYSTEM_PROMPT
+    if doc_id:
+        system += (
+            f"\n\nCONTEXT: The user has already selected document '{doc_id}' in the UI. "
+            f"Always pass doc_id='{doc_id}' to document_search. "
+            "Do NOT ask the user which document to use — it is already set."
+        )
+
     trace: list[TraceStep] = []
     all_citations: list[dict] = []
     total_tokens = 0
@@ -175,8 +207,9 @@ def run_agent(
 
         response = client.messages.create(
             model=settings.model,
-            max_tokens=1024,
-            system=SYSTEM_PROMPT,
+            max_tokens=2048,
+            temperature=0,
+            system=system,
             tools=TOOL_DEFINITIONS,
             messages=messages,
         )
@@ -269,6 +302,13 @@ def stream_agent(
     messages = list(conversation_history or [])
     messages.append({"role": "user", "content": query})
 
+    system = SYSTEM_PROMPT
+    if doc_id:
+        system += (
+            f"\n\nCONTEXT: The user has pre-selected document '{doc_id}' in the UI. "
+            f"IMMEDIATELY call document_search with doc_id='{doc_id}' — do NOT ask the user which document to use."
+        )
+
     trace: list[dict] = []
     all_citations: list[dict] = []
     total_tokens = 0
@@ -279,8 +319,9 @@ def stream_agent(
 
         response = client.messages.create(
             model=settings.model,
-            max_tokens=1024,
-            system=SYSTEM_PROMPT,
+            max_tokens=2048,
+            temperature=0,
+            system=system,
             tools=TOOL_DEFINITIONS,
             messages=messages,
         )

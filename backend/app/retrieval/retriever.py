@@ -9,6 +9,7 @@ Sub-system 2: Hybrid Retrieval Engine
 
 import logging
 from dataclasses import dataclass
+from typing import Optional
 
 import anthropic
 import chromadb
@@ -21,7 +22,7 @@ from app.pipeline.ingester import get_embedder, get_chroma
 
 logger = logging.getLogger(__name__)
 
-_reranker: CrossEncoder | None = None
+_reranker: Optional[CrossEncoder] = None
 
 
 def get_reranker() -> CrossEncoder:
@@ -186,7 +187,7 @@ def retrieve(
     collection = chroma.get_or_create_collection("financegpt_documents")
 
     # Build ChromaDB where filter
-    where = {"is_parent": "False"}  # only retrieve children, return parent context
+    where = {"is_parent": "false"}  # only retrieve children, return parent context
     if doc_id:
         where = {"$and": [where, {"doc_id": doc_id}]}
 

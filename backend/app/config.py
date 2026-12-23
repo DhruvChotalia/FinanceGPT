@@ -22,14 +22,16 @@ class Settings(BaseSettings):
 
     chunk_size: int = 512
     chunk_overlap: int = 64
-    top_k_retrieve: int = 20
-    top_k_rerank: int = 5
+    top_k_retrieve: int = 30
+    top_k_rerank: int = 8
 
     documents_dir: Path = Path("/app/documents")
 
-    class Config:
-        env_file = ".env"
-        extra = "ignore"
+    model_config = {
+        "env_file": ".env",
+        "extra": "ignore",
+        "env_file_encoding": "utf-8",
+    }
 
 
 settings = Settings()

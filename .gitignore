@@ -8,6 +8,9 @@ frontend/dist/
 .DS_Store
 documents/*.pdf
 documents/*.docx
+documents/*.txt
+documents/*.htm
+documents/*.html
 mlflow_data/
 postgres_data/
 redis_data/

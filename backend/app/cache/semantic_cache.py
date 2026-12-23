@@ -9,7 +9,7 @@ import json
 import hashlib
 import logging
 import time
-from typing import Any
+from typing import Any, Optional
 
 import numpy as np
 import redis
@@ -24,7 +24,7 @@ SIMILARITY_THRESHOLD = 0.92
 CACHE_KEY_PREFIX = "fgpt:cache:"
 STATS_KEY = "fgpt:cache:stats"
 
-_redis_client: redis.Redis | None = None
+_redis_client: Optional[redis.Redis] = None
 
 
 def get_redis() -> redis.Redis:
@@ -97,6 +97,10 @@ def cache_lookup(query: str) -> dict | None:
 
 def cache_store(query: str, result: dict) -> None:
     """Store a query result in the semantic cache."""
+    # Never cache empty or failed responses
+    if not result.get("answer", "").strip():
+        logger.info("Skipping cache store — empty answer")
+        return
     r = get_redis()
     embedder = get_embedder()
     q_embedding = embedder.encode(query).tolist()

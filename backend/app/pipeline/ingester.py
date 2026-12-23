@@ -8,7 +8,7 @@ import base64
 import logging
 import re
 from pathlib import Path
-from typing import Callable, Awaitable
+from typing import Callable, Awaitable, Optional
 
 import anthropic
 import chromadb
@@ -22,8 +22,8 @@ logger = logging.getLogger(__name__)
 
 ProgressCallback = Callable[[str, int], Awaitable[None]]  # (status_msg, pct)
 
-_embedder: SentenceTransformer | None = None
-_chroma_client: chromadb.HttpClient | None = None
+_embedder: Optional[SentenceTransformer] = None
+_chroma_client = None  # chromadb.HttpClient instance
 
 
 def get_embedder() -> SentenceTransformer:
@@ -152,11 +152,12 @@ async def run_ingestion_pipeline(
             documents=[c.content for c in batch],
             metadatas=[{
                 "doc_id":      doc_id,
-                "page":        c.page_number,
-                "section":     c.section[:100],
-                "chunk_type":  c.chunk_type,
+                "filename":    file_path.name,
+                "page":        c.page_number if c.page_number is not None else 0,
+                "section":     (c.section or "")[:100],
+                "chunk_type":  c.chunk_type or "text",
                 "parent_id":   c.parent_id or "",
-                "is_parent":   str(c.parent_id is None),
+                "is_parent":   "true" if c.parent_id is None else "false",
             } for c in batch],
         )
 

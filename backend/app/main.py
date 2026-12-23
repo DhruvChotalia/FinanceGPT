@@ -21,6 +21,9 @@ from app.config import settings
 from app.pipeline.ingester import run_ingestion_pipeline, get_embedder
 from app.cache.semantic_cache import cache_lookup, cache_store, get_cache_stats
 from app.agent.react import stream_agent
+from app.eval.ragas_eval import evaluate_rag_response
+from app.eval.mlflow_tracker import log_rag_result, get_experiment_summary
+from app.observability.langfuse_client import trace_llm_call
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -48,6 +51,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:5173",
+        "http://localhost:5174",
         "http://localhost:3000",
         "https://financegpt-dhruv.netlify.app",
     ],
@@ -82,10 +86,10 @@ async def upload_document(
     Upload a PDF/DOCX/TXT document. Returns a job_id immediately.
     Frontend polls /api/documents/status/{job_id} for progress.
     """
-    allowed = {".pdf", ".docx", ".txt"}
+    allowed = {".pdf", ".docx", ".txt", ".htm", ".html"}
     suffix = Path(file.filename).suffix.lower()
     if suffix not in allowed:
-        raise HTTPException(400, f"Unsupported file type: {suffix}. Use PDF, DOCX, or TXT.")
+        raise HTTPException(400, f"Unsupported file type: {suffix}. Use PDF, DOCX, TXT, or HTM.")
 
     import uuid
     doc_id = str(uuid.uuid4())
@@ -151,9 +155,83 @@ def get_job_status(job_id: str):
 
 @app.get("/api/documents")
 def list_documents():
-    """List all ingested documents with metadata."""
+    """List all ingested documents — merges in-memory jobs with ChromaDB for persistence across restarts."""
     ready = [j for j in ingestion_jobs.values() if j["status"] == "ready"]
+
+    # Also surface any docs already in ChromaDB that aren't in the in-memory tracker
+    try:
+        from app.pipeline.ingester import get_chroma
+        chroma = get_chroma()
+        col = chroma.get_or_create_collection("financegpt_documents")
+        if col.count() > 0:
+            all_chunks = col.get(where={"is_parent": "false"}, include=["metadatas"])
+            known_ids = {j["doc_id"] for j in ready}
+            # Count chunks per doc_id and collect filename metadata
+            doc_meta: dict[str, dict] = {}
+            for m in all_chunks["metadatas"]:
+                did = m.get("doc_id", "")
+                if not did:
+                    continue
+                if did not in doc_meta:
+                    doc_meta[did] = {"chunk_count": 0, "filename": m.get("filename", "")}
+                doc_meta[did]["chunk_count"] += 1
+
+            # Auto-delete stale entries that have no filename (uploaded before the fix)
+            stale_ids_to_delete = []
+            for did, info in list(doc_meta.items()):
+                if not info["filename"]:
+                    stale = col.get(where={"doc_id": did}, include=[])
+                    stale_ids_to_delete.extend(stale["ids"])
+                    del doc_meta[did]
+            if stale_ids_to_delete:
+                col.delete(ids=stale_ids_to_delete)
+                logger.info(f"Auto-cleaned {len(stale_ids_to_delete)} stale chunks with no filename")
+
+            # Deduplicate by filename — keep the doc_id with the most chunks
+            best_by_filename: dict[str, tuple[str, dict]] = {}
+            for did, info in doc_meta.items():
+                fname = info["filename"]
+                existing = best_by_filename.get(fname)
+                if not existing or info["chunk_count"] > existing[1]["chunk_count"]:
+                    best_by_filename[fname] = (did, info)
+
+            for fname, (doc_id, info) in best_by_filename.items():
+                if doc_id not in known_ids:
+                    ready.append({
+                        "doc_id":      doc_id,
+                        "filename":    fname,
+                        "company":     fname.replace("_", " ").replace("-", " ").rsplit(".", 1)[0].title(),
+                        "report_type": "Annual Report",
+                        "fiscal_year": "",
+                        "chunk_count": info["chunk_count"],
+                        "page_count":  0,
+                        "status":      "ready",
+                        "kpis":        {},
+                    })
+                    known_ids.add(doc_id)
+    except Exception:
+        pass
+
     return {"documents": ready, "total": len(ready)}
+
+
+@app.delete("/api/documents/{doc_id}")
+def delete_document(doc_id: str):
+    """Remove all ChromaDB chunks for a document and purge from in-memory jobs."""
+    try:
+        from app.pipeline.ingester import get_chroma
+        chroma = get_chroma()
+        col = chroma.get_or_create_collection("financegpt_documents")
+        # Fetch IDs for this doc_id then delete
+        result = col.get(where={"doc_id": doc_id}, include=[])
+        if result["ids"]:
+            col.delete(ids=result["ids"])
+            logger.info(f"Deleted {len(result['ids'])} chunks for doc_id={doc_id}")
+    except Exception as e:
+        logger.warning(f"ChromaDB delete failed: {e}")
+    # Remove from in-memory job tracker
+    ingestion_jobs.pop(doc_id, None)
+    return {"deleted": doc_id}
 
 
 @app.post("/api/chat")
@@ -197,7 +275,40 @@ async def chat(req: ChatRequest):
     if req.use_cache:
         cache_store(req.query, result)
 
+    # Async RAGAS eval + MLflow logging (non-blocking)
+    contexts = [c.get("content", "") for c in citations] if citations else []
+    asyncio.create_task(_eval_and_log(
+        question=req.query,
+        answer=result["answer"],
+        contexts=contexts,
+        latency_ms=result["latency_ms"],
+        tokens_in=0,
+        tokens_out=tokens_used,
+    ))
+
     return result
+
+
+async def _eval_and_log(
+    question: str,
+    answer: str,
+    contexts: list[str],
+    latency_ms: int,
+    tokens_in: int,
+    tokens_out: int,
+):
+    try:
+        scores = await evaluate_rag_response(question, answer, contexts)
+        log_rag_result(
+            question=question,
+            num_chunks=len(contexts),
+            ragas_scores=scores.to_dict(),
+            latency_ms=latency_ms,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+        )
+    except Exception as e:
+        logger.debug(f"Eval/log failed (non-critical): {e}")
 
 
 @app.post("/api/chat/stream")
@@ -207,11 +318,13 @@ async def chat_stream(req: ChatRequest, request: Request):
     Emits: trace_step | observation | token | done events.
     """
     async def event_generator() -> AsyncGenerator[str, None]:
-        # Cache check first
+        # Cache check first — stream tokens so the frontend renders content
         if req.use_cache:
             cached = cache_lookup(req.query)
             if cached:
-                yield f"data: {json.dumps({'type': 'cached', 'data': cached})}\n\n"
+                answer = cached.get("answer", "")
+                for word in answer.split(" "):
+                    yield f"data: {json.dumps({'type': 'token', 'data': word + ' '})}\n\n"
                 yield f"data: {json.dumps({'type': 'done', 'data': cached})}\n\n"
                 return
 
@@ -250,6 +363,23 @@ async def chat_stream(req: ChatRequest, request: Request):
 @app.get("/api/cache/stats")
 def cache_stats():
     return get_cache_stats()
+
+
+@app.get("/api/experiments/summary")
+def experiments_summary():
+    """Return MLflow experiment summary (avg RAGAS metrics across all runs)."""
+    return get_experiment_summary()
+
+
+@app.post("/api/feedback")
+async def submit_feedback(payload: dict):
+    """Record user thumbs up/down for a message."""
+    message_id = payload.get("message_id")
+    rating = payload.get("rating")  # 1 = thumbs up, -1 = thumbs down
+    if not message_id or rating not in (1, -1):
+        raise HTTPException(400, "message_id and rating (1 or -1) required")
+    logger.info(f"Feedback: message={message_id} rating={rating}")
+    return {"status": "recorded"}
 
 
 @app.get("/api/health/detailed")
