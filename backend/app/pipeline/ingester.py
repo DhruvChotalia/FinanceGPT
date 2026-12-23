@@ -159,7 +159,8 @@ async def run_ingestion_pipeline(
                 "section":     (c.section or "")[:100],
                 "chunk_type":  c.chunk_type or "text",
                 "parent_id":   c.parent_id or "",
-                "is_parent":   "true" if c.parent_id is None else "false",
+                # Tables/charts have no parent but must be retrievable as leaves
+                "is_parent":   "true" if (c.parent_id is None and c.chunk_type == "text") else "false",
             } for c in batch],
         )
 
