@@ -37,9 +37,11 @@ def get_embedder() -> SentenceTransformer:
 def get_chroma() -> chromadb.HttpClient:
     global _chroma_client
     if _chroma_client is None:
+        ssl = settings.chroma_port == 443
         _chroma_client = chromadb.HttpClient(
             host=settings.chroma_host,
             port=settings.chroma_port,
+            ssl=ssl,
         )
     return _chroma_client
 
