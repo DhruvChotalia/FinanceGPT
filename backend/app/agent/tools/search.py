@@ -11,9 +11,11 @@ def document_search(query: str, doc_id: str | None = None, top_k: int = 5) -> di
     Retrieve relevant passages from financial documents.
     Returns context text + structured citations.
     """
-    # Disable HyDE + multi-query inside agent loops — agent already reformulates queries,
-    # and the extra LLM calls per step push total latency over Railway's timeout threshold.
-    chunks = retrieve(query, doc_id=doc_id, top_k_final=top_k, use_hyde=False, use_multi_query=False)
+    # Disable HyDE, multi-query, and cross-encoder reranker in agent loops:
+    # - Agent already reformulates queries itself
+    # - Cross-encoder takes 45s on Railway CPU (times out the connection)
+    # - RRF + dense scores are fast and sufficient
+    chunks = retrieve(query, doc_id=doc_id, top_k_final=top_k, use_hyde=False, use_multi_query=False, use_reranker=False)
     if not chunks:
         return {"context": "No relevant information found.", "citations": []}
 
