@@ -330,7 +330,7 @@ async def chat_stream(req: ChatRequest, request: Request):
 
         import threading
 
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         q: asyncio.Queue = asyncio.Queue()
 
         def run_sync():
