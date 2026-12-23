@@ -328,17 +328,19 @@ async def chat_stream(req: ChatRequest, request: Request):
                 yield f"data: {json.dumps({'type': 'done', 'data': cached})}\n\n"
                 return
 
-        import queue as queue_mod
         import threading
 
-        q: queue_mod.Queue = queue_mod.Queue()
+        loop = asyncio.get_event_loop()
+        q: asyncio.Queue = asyncio.Queue()
 
         def run_sync():
             try:
                 for event in stream_agent(req.query, req.conversation, req.doc_id):
-                    q.put(event)
+                    loop.call_soon_threadsafe(q.put_nowait, event)
+            except Exception as exc:
+                loop.call_soon_threadsafe(q.put_nowait, {"type": "error", "data": str(exc)})
             finally:
-                q.put(None)  # sentinel
+                loop.call_soon_threadsafe(q.put_nowait, None)  # sentinel
 
         thread = threading.Thread(target=run_sync, daemon=True)
         thread.start()
@@ -350,9 +352,9 @@ async def chat_stream(req: ChatRequest, request: Request):
             if await request.is_disconnected():
                 break
             try:
-                event = q.get(timeout=0.05)
-            except queue_mod.Empty:
-                # Send SSE comment as heartbeat so Railway doesn't drop the connection
+                # Wait up to 20s for next event; yield heartbeat if nothing arrives
+                event = await asyncio.wait_for(q.get(), timeout=20.0)
+            except asyncio.TimeoutError:
                 yield ": heartbeat\n\n"
                 continue
             if event is None:

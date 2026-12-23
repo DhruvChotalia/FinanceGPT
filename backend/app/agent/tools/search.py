@@ -11,7 +11,9 @@ def document_search(query: str, doc_id: str | None = None, top_k: int = 5) -> di
     Retrieve relevant passages from financial documents.
     Returns context text + structured citations.
     """
-    chunks = retrieve(query, doc_id=doc_id, top_k_final=top_k)
+    # Disable HyDE + multi-query inside agent loops — agent already reformulates queries,
+    # and the extra LLM calls per step push total latency over Railway's timeout threshold.
+    chunks = retrieve(query, doc_id=doc_id, top_k_final=top_k, use_hyde=False, use_multi_query=False)
     if not chunks:
         return {"context": "No relevant information found.", "citations": []}
 
